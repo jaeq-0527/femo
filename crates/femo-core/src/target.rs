@@ -39,35 +39,32 @@ impl Target {
 /// One of the multiple-choice target options shown to the user.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Suggestion {
-    /// "full", "half" or "third". "Custom" is a UI option, not produced here.
+    /// "100", "75" or "50" (percent of the screen's short edge). "Custom" is a UI option.
     pub id: String,
     pub label: String,
     pub size: u32,
     pub recommended: bool,
 }
 
-/// Suggest square target sizes from a screen resolution.
-/// Based on the screen's short edge, so portrait/landscape reporting doesn't matter.
-/// Options below `MIN_SUGGESTED_SIZE` are dropped.
+/// Suggest square target sizes from a screen resolution: 100%, 75% (recommended)
+/// and 50% of the screen's short edge, so portrait/landscape reporting doesn't
+/// matter. Options below `MIN_SUGGESTED_SIZE` are dropped.
 pub fn suggest_targets(screen_width: u32, screen_height: u32) -> Vec<Suggestion> {
     let short = screen_width.min(screen_height);
-    let options = [
-        ("full", "Full screen", short),
-        ("half", "Half", short / 2),
-        ("third", "Third", short / 3),
-    ];
-    let mut out: Vec<Suggestion> = options
+    let mut out: Vec<Suggestion> = [100u32, 75, 50]
         .iter()
-        .filter(|(_, _, size)| *size >= MIN_SUGGESTED_SIZE)
-        .map(|(id, label, size)| Suggestion {
-            id: id.to_string(),
-            label: label.to_string(),
-            size: *size,
+        .map(|pct| (pct, short * pct / 100))
+        .filter(|(_, size)| *size >= MIN_SUGGESTED_SIZE)
+        .map(|(pct, size)| Suggestion {
+            id: pct.to_string(),
+            label: format!("{pct}% of screen"),
+            size,
             recommended: false,
         })
         .collect();
-    // Recommend "half" when available (safe for most list/grid themes), otherwise full screen.
-    if let Some(s) = out.iter_mut().find(|s| s.id == "half") {
+    // Recommend 75%: sharp even when a theme shows art fairly large, still a big saving.
+    // (If 75% is under the minimum, recommend the largest option shown.)
+    if let Some(s) = out.iter_mut().find(|s| s.id == "75") {
         s.recommended = true;
     } else if let Some(s) = out.first_mut() {
         s.recommended = true;
@@ -92,12 +89,16 @@ mod tests {
     fn suggestions_use_short_edge_and_drop_tiny() {
         let s = suggest_targets(1920, 1080);
         let sizes: Vec<u32> = s.iter().map(|x| x.size).collect();
-        assert_eq!(sizes, vec![1080, 540, 360]);
-        assert!(s[1].recommended);
+        assert_eq!(sizes, vec![1080, 810, 540]);
+        assert!(!s[0].recommended && s[1].recommended && !s[2].recommended);
+        assert_eq!(s[1].label, "75% of screen");
         // Same answer in portrait.
         assert_eq!(suggest_targets(1080, 1920), s);
-        // 640x480: third = 160 is dropped.
+        // 640x480: all three shown (480, 360, 240).
         let small: Vec<u32> = suggest_targets(640, 480).iter().map(|x| x.size).collect();
-        assert_eq!(small, vec![480, 240]);
+        assert_eq!(small, vec![480, 360, 240]);
+        // Tiny 320x240 screen: 50% = 120 is dropped.
+        let tiny: Vec<u32> = suggest_targets(320, 240).iter().map(|x| x.size).collect();
+        assert_eq!(tiny, vec![240]);
     }
 }

@@ -163,7 +163,8 @@ pub fn run_log(r: &RunReport) -> String {
         &r.failed.iter().map(|(p, e)| format!("{}: {e}", p.display())).collect::<Vec<_>>());
     let _ = writeln!(s);
     let _ = writeln!(s, "Full list of every file and what happened to it:");
-    let _ = writeln!(s, "  {} (open in Excel or Google Sheets)", csv_name(&r.run_id));
+    let _ = writeln!(s, "  {} in FEMO's logs folder (next to FEMO.exe).", csv_name(&r.run_id));
+    let _ = writeln!(s, "  Open it in Excel or Google Sheets.");
     s
 }
 

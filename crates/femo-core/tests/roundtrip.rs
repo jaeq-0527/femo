@@ -46,7 +46,9 @@ fn run(media: &Path, save_to: &Path, preview: bool) -> femo_core::Result<femo_co
     let opts = OptimizeOptions { preview, ..Default::default() };
     let m = LocalDir::open(media)?;
     let s = LocalDir::open_or_create(save_to)?;
-    optimize(&m, Some(&s), None, Target::square(400), &opts, None)
+    // App logs live next to the Save-to folder in these tests.
+    let h = LocalDir::open_or_create(&save_to.parent().unwrap().join("logs"))?;
+    optimize(&m, Some(&s), Some(&h), Target::square(400), &opts, None)
 }
 
 fn scan_dir(dir: &Path) -> femo_core::ScanReport {
@@ -76,12 +78,17 @@ fn in_place_keeps_full_dropin_backup() {
     assert!(backup.join("empty").is_dir());
     assert_eq!(snapshot(backup), before);
 
-    // README.txt sits next to the backup (not inside it) and describes the run.
+    // Only README.txt sits next to the backup (not inside it); the CSV is in the logs.
     let readme = fs::read_to_string(backup.parent().unwrap().join("README.txt")).unwrap();
     assert!(readme.contains("FULL BACKUP of the snes folder"));
     assert!(readme.contains("Images shrunk:            3"));
-    assert!(readme.contains(&format!("FEMO-run-{}-log.csv", r.run_id)));
-    let csv = fs::read_to_string(backup.parent().unwrap().join(format!("FEMO-run-{}-log.csv", r.run_id))).unwrap();
+    assert!(readme.contains(&format!("FEMO-run-{}-log.csv in FEMO's logs folder", r.run_id)));
+    let mut beside: Vec<_> = fs::read_dir(backup.parent().unwrap()).unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    beside.sort();
+    assert_eq!(beside, vec!["README.txt".to_string(), "snes".to_string()]);
+    let logs = tmp.path().join("logs");
+    let csv = fs::read_to_string(logs.join(format!("FEMO-run-{}-log.csv", r.run_id))).unwrap();
     assert!(csv.starts_with("FEMO (Frontend Media Optimizer) run report"));
     assert!(csv.contains("Reading the backup folder name"));
     let table = csv.split("\n\nfile,status,").nth(1).expect("table after blank row");

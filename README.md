@@ -3,7 +3,7 @@
 Shrinks emulation frontend artwork (box art, screenshots, marquees) so it fits your
 handheld's screen. Smaller art = less storage and smoother scrolling.
 
-Works on **any user-selected folder of images** and only works on static image files.
+Works on **any folder of images you pick**. No device scanning, no frontend detection.
 
 
 ## Supported platforms
@@ -27,13 +27,9 @@ skip the backup, after a warning, if you already have a copy or don't have room.
 2. Only then does it shrink the images in `Media` itself. Your frontend uses them right away.
 
 The date-time is `yymmddHHMM` (local time), so backups sort in date order. Next to the
-backed-up `Media` you also get:
-
-- **README.txt**: date, run ID, target, how to read the folder name, how to undo,
-  summary counts and sizes, and the files that were kept, unreadable or failed.
-- **FEMO-run-2612061430-log.csv**: the same readme on top (one line per row), then a table
-  of *every* file: status (`shrunk`, `unchanged`, `kept_bigger`, `unreadable`, `failed`),
-  dimensions and bytes before/after. About 1 MB per 10,000 files.
+backed-up `Media` there's a short **README.txt**: what the backup is, where it came from,
+how to restore it, and a summary of the run. The full per-file list (CSV) is kept once,
+in FEMO's `logs` folder (see Run logs below).
 
 **Undo is plug and play:** delete the shrunk `Media` and move the backed-up `Media` into its
 place. The backup has the exact name you picked, so there's no renaming.
@@ -48,16 +44,21 @@ per worker), and each image is still swapped in safely.
 ### Run logs
 
 Every run is logged by FEMO itself, with or without a backup. FEMO is portable, so logs
-live next to the program in `FEMO\logs` (if that folder can't be written, they go to
-`%APPDATA%\FEMO\logs` instead; the Android app uses its private storage). Each run gets a
-folder named by its run ID with `README.txt`, the CSV log and `run.json`, a journal
-updated at each stage and every 25 images.
+live next to the program in a `logs` folder (if that folder can't be written, they go to
+`%APPDATA%\FEMO\logs` instead; the Android app uses its private storage). Each run adds
+three files named by its run ID, so they sort together:
+
+```
+logs\FEMO-run-2612132125-README.txt     the report
+logs\FEMO-run-2612132125-log.csv        every file and what happened to it
+logs\FEMO-run-2612132125-journal.json   progress journal (updated every 25 images)
+```
 
 - **Failed runs** (e.g. the card is removed) keep the error message.
 - **Interrupted runs** (battery died, app closed) can't write a log at that moment, so the
   journal is left at the last stage reached. On the next run FEMO reports it once, explains
   what state the folder is in, and where the backup is.
-- The app's **Open log** button jumps straight to a run's folder.
+- The app's **Open log** button opens that run's README.
 
 ## Rules FEMO follows
 
@@ -87,15 +88,15 @@ updated at each stage and every 25 images.
 
 A square box: "longest side up to N pixels". Aspect ratio is always kept.
 
-Enter your handheld's screen size and FEMO suggests four choices from its **short edge**,
+Enter your handheld's screen size and FEMO suggests three sizes from its **short edge**, plus Custom,
 each with the estimated savings for your folder:
 
-| Option      | Size         | Good for                         |
-|-------------|--------------|----------------------------------|
-| Full screen | short edge   | art shown full screen            |
-| Half        | short edge/2 | most list/grid themes (recommended) |
-| Third       | short edge/3 | small thumbnails                 |
-| Custom      | any          |                                  |
+| Option | Size | Good for |
+|--------|------|----------|
+| 100% of screen | short edge | art shown full screen; least space saved |
+| **75% of screen** (recommended) | 0.75 × short edge | sharp even when a theme shows art large |
+| 50% of screen | 0.5 × short edge | list/grid themes and thumbnails; most space saved |
+| Custom | any | |
 
 Options under 200 px are hidden.
 
@@ -104,7 +105,7 @@ Options under 200 px are hidden.
 1. Double-click `FEMO.exe`.
 2. **Choose folder…**: your frontend's media folder (copy it to the PC first, or use the
    SD card in a card reader).
-3. Enter your handheld's screen size and pick a size (Half is recommended).
+3. Type your handheld's screen resolution and pick a size (75% is recommended).
 4. **Choose where to save backup…** (or "Skip backup", after the warning).
 5. **Preview** shows what will change and checks free space, then **Shrink images**.
 6. When it's done: **Open backup** / **Open log**.

@@ -127,7 +127,7 @@ fn in_place_works_without_paths() {
         assert_eq!(&out[&format!("{top}/Media/{k}")], v, "backup differs: {k}");
     }
     assert!(out.contains_key(&format!("{top}/README.txt")));
-    assert!(out.contains_key(&format!("{top}/FEMO-run-{}-log.csv", r.run_id)));
+    assert!(!out.contains_key(&format!("{top}/FEMO-run-{}-log.csv", r.run_id)), "CSV belongs in the logs only");
     assert!(out.keys().all(|k| !k.contains("incomplete")));
     let now = media.files.lock().unwrap();
     assert!(now["snes/covers/big.jpg"].len() < before["snes/covers/big.jpg"].len());
@@ -202,7 +202,7 @@ fn battery_dies_mid_shrink_backup_is_complete() {
     // ...and on next launch it's reported once, with a README explaining it.
     let found = interrupted_runs(&history).unwrap();
     assert_eq!(found.len(), 1);
-    let readme = String::from_utf8(history.read(&format!("{}/README.txt", found[0].run_id)).unwrap()).unwrap();
+    let readme = String::from_utf8(history.read(&format!("FEMO-run-{}-README.txt", found[0].run_id)).unwrap()).unwrap();
     assert!(readme.contains("INTERRUPTED"), "{readme}");
     assert!(readme.contains("partly shrunk"), "{readme}");
     assert!(readme.contains("To get your originals back"), "{readme}");
@@ -231,9 +231,12 @@ fn skipped_backup_still_logs_to_app_history() {
     assert_eq!(runs[0].stage, Stage::Completed);
     assert!(runs[0].backup.is_none());
     let id = &runs[0].run_id;
-    let readme = String::from_utf8(history.read(&format!("{id}/README.txt")).unwrap()).unwrap();
+    let readme = String::from_utf8(history.read(&format!("FEMO-run-{id}-README.txt")).unwrap()).unwrap();
     assert!(readme.contains("Backup:      SKIPPED"), "{readme}");
-    assert!(history.exists(&format!("{id}/FEMO-run-{}-log.csv", r.run_id)));
+    assert!(history.exists(&format!("FEMO-run-{id}-log.csv")));
+    assert!(history.exists(&format!("FEMO-run-{id}-journal.json")));
+    // Flat: no per-run subfolders in the logs folder.
+    assert!(history.list().unwrap().files.iter().all(|f| !f.rel.contains('/')));
 }
 
 #[test]
@@ -252,7 +255,7 @@ fn failed_run_keeps_its_error_and_leaves_folder_untouched() {
     let runs = list_runs(&history).unwrap();
     assert_eq!(runs[0].stage, Stage::Failed);
     assert!(runs[0].error.as_deref().unwrap().contains("card removed"));
-    let readme = String::from_utf8(history.read(&format!("{}/README.txt", runs[0].run_id)).unwrap()).unwrap();
+    let readme = String::from_utf8(history.read(&format!("FEMO-run-{}-README.txt", runs[0].run_id)).unwrap()).unwrap();
     assert!(readme.contains("FAILED") && readme.contains("card removed"), "{readme}");
     assert!(interrupted_runs(&history).unwrap().is_empty());
 }

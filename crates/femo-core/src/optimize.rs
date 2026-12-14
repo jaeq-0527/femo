@@ -159,8 +159,6 @@ pub struct RunReport {
     pub shrunk_files: Vec<ShrunkFile>,
     /// README.txt written next to the output folder (summary + exceptions).
     pub readme: Option<PathBuf>,
-    /// FEMO-run-<id>-log.csv next to the output folder (every file, with status).
-    pub csv_log: Option<PathBuf>,
     /// Run ID, the output folder's date-time stamp, e.g. "2612061430".
     pub run_id: String,
     /// Every file and what happened to it, sorted by path.
@@ -264,10 +262,9 @@ fn rel_str(p: &Path) -> String {
 /// Run (or preview) FEMO on `media`. With `backup_to`, a full verified backup is
 /// made there before any image is changed. `None` = the user skipped the backup.
 ///
-/// Logs (README text and CSV) are always available via `run_log` / `csv_log`; with
-/// a backup they're also saved next to it. Apps keep their own history copy with
-/// `save_history`.
-/// `history` is the app's own data folder for run logs. Every real run is journaled
+/// With a backup, a short README.txt is saved next to it (what it is, how to
+/// restore). `history` is the app's own logs folder, which gets the full set:
+/// README, per-file CSV and journal. Every real run is journaled
 /// there, so a run cut off by a dead battery is detected on the next launch
 /// (`history::interrupted_runs`) and a failed run keeps its error.
 pub fn optimize(
@@ -286,7 +283,6 @@ pub fn optimize(
         shrunk: 0,
         shrunk_files: vec![],
         readme: None,
-        csv_log: None,
         run_id: plan.run_id.clone(),
         files: vec![],
         kept_original: vec![],
@@ -436,12 +432,9 @@ fn run(
     report.unreadable.sort();
     report.failed.sort();
 
-    // Logs next to the backup. A failure here doesn't undo a successful run.
-    if let (Some(save_to), Some(b), Some(readme_rel)) = (backup_to, report.plan.backup.clone(), readme_rel) {
-        let csv_rel = join(&b.top, &crate::log::csv_name(&report.run_id));
-        if save_to.write(&csv_rel, crate::log::csv_log(report).as_bytes()).is_ok() {
-            report.csv_log = Some(display_path(save_to, &csv_rel));
-        }
+    // The backup gets only the README (what it is, how to restore). The per-file
+    // CSV lives in the app's logs folder. A failure here doesn't undo the run.
+    if let (Some(save_to), Some(readme_rel)) = (backup_to, readme_rel) {
         if save_to.write(&readme_rel, crate::log::run_log(report).as_bytes()).is_ok() {
             report.readme = Some(display_path(save_to, &readme_rel));
         }
