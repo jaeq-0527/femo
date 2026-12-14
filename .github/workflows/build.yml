@@ -1,0 +1,45 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  # Tests run on GitHub's Linux servers (fastest/cheapest); Linux is not a release target.
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test -p femo-core
+
+  build:
+    needs: test
+    strategy:
+      # One platform failing shouldn't cancel the others.
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bin: FEMO.exe
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            bin: FEMO
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            bin: FEMO
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: cargo build --release --target ${{ matrix.target }} -p femo-gui
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FEMO-${{ matrix.target }}
+          path: target/${{ matrix.target }}/release/${{ matrix.bin }}
