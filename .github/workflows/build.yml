@@ -8,11 +8,16 @@ on:
   workflow_dispatch:
 
 jobs:
-  # Tests run on GitHub's Linux servers (fastest/cheapest); Linux is not a release target.
+  # Engine tests run on Linux (fast) and Windows (catches Windows-only behaviour,
+  # like read-only files). Linux is not a release target.
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test -p femo-core
 
@@ -34,12 +39,12 @@ jobs:
             bin: FEMO
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
       - run: cargo build --release --target ${{ matrix.target }} -p femo-gui
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: FEMO-${{ matrix.target }}
           path: target/${{ matrix.target }}/release/${{ matrix.bin }}
