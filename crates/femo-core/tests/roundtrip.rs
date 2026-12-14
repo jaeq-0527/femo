@@ -72,7 +72,7 @@ fn in_place_keeps_full_dropin_backup() {
     let backup = &r.plan.backup.as_ref().unwrap().folder;
     assert_eq!(backup.file_name().unwrap(), "snes");
     assert!(top_name(backup).starts_with("FEMO-original-"), "{}", top_name(backup));
-    assert_eq!(backup.parent().unwrap().parent().unwrap(), fs::canonicalize(&out).unwrap());
+    assert_eq!(backup.parent().unwrap().parent().unwrap(), dunce::canonicalize(&out).unwrap());
     assert!(backup.join("empty").is_dir());
     assert_eq!(snapshot(backup), before);
 
