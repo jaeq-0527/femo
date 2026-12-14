@@ -18,15 +18,15 @@ pub fn default_save_to() -> Option<PathBuf> {
 }
 
 /// Where run logs go on desktop. FEMO is a portable app, so logs live next to the
-/// program: `<folder with FEMO.exe>\\FEMO\\logs`. If that folder can't be written
-/// (e.g. the exe sits in a read-only location), they go to the user's app-data
-/// folder instead (`%APPDATA%\\FEMO\\logs`, `~/Library/Application Support/FEMO/logs`).
+/// program in a `logs` folder. If that folder can't be written (e.g. the exe sits
+/// in a read-only location), they go to the user's app-data folder instead
+/// (`%APPDATA%\\FEMO\\logs`, `~/Library/Application Support/FEMO/logs`).
 pub fn default_history_dir() -> Option<PathBuf> {
     portable_logs_dir().or_else(|| dirs::data_dir().map(|d| d.join("FEMO").join("logs")))
 }
 
 fn portable_logs_dir() -> Option<PathBuf> {
-    let dir = std::env::current_exe().ok()?.parent()?.join("FEMO").join("logs");
+    let dir = std::env::current_exe().ok()?.parent()?.join("logs");
     std::fs::create_dir_all(&dir).ok()?;
     let probe = dir.join(".femo-write-test");
     std::fs::write(&probe, b"ok").ok()?;
@@ -41,7 +41,7 @@ pub(crate) fn new_run_id(backup_to: Option<&dyn Dir>, prefix: &str, history: Opt
     let base = chrono::Local::now().format("%y%m%d%H%M").to_string();
     let free = |id: &str| {
         backup_to.map_or(true, |b| !b.exists(&format!("{prefix}-{id}")))
-            && history.map_or(true, |h| !h.exists(id))
+            && history.map_or(true, |h| !h.exists(&crate::history::journal_name(id)))
     };
     if free(&base) {
         return base;

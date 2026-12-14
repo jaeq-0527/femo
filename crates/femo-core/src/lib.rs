@@ -27,7 +27,9 @@ mod target;
 
 pub use layout::{default_history_dir, default_save_to, ORIGINALS_PREFIX};
 pub use storage::{Dir, FileMeta, Listing, LocalDir};
-pub use history::{interrupted_runs, list_runs, stage_words, RunRecord, Stage, JOURNAL_NAME};
+pub use history::{
+    history_csv_name, interrupted_runs, journal_name, list_runs, readme_name, stage_words, RunRecord, Stage,
+};
 pub use log::{csv_log, csv_name, problem_log, run_log};
 pub use optimize::{optimize, plan, Action, BackupPlan, Entry, OptimizeOptions, Plan, RunReport, ShrunkFile, FileResult, FileStatus};
 pub use scan::{scan, ImageInfo, ScanReport, ScanSummary, SkipReason, SkippedFile};

@@ -3,7 +3,7 @@
 //! (or skip it, after a warning), 4. preview and run.
 //!
 //! All real work is done by `femo-core` on a background thread, so the window
-//! stays responsive. Logs go to `FEMO\logs` next to FEMO.exe.
+//! stays responsive. Logs go to a `logs` folder next to FEMO.exe.
 
 // No console window behind the app on Windows.
 #![cfg_attr(windows, windows_subsystem = "windows")]
@@ -611,7 +611,7 @@ impl eframe::App for App {
                                 }
                                 if let Some(h) = &self.history {
                                     if ui.button("Open log").clicked() {
-                                        open_in_file_manager(&h.join(&r.run_id));
+                                        open_in_file_manager(&h.join(femo_core::readme_name(&r.run_id)));
                                     }
                                 }
                             });

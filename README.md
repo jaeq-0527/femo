@@ -3,7 +3,7 @@
 Shrinks emulation frontend artwork (box art, screenshots, marquees) so it fits your
 handheld's screen. Smaller art = less storage and smoother scrolling.
 
-Works on **any folder of images you pick**. No device scanning, no frontend detection.
+Works on **any user-selected folder of images** and only works on static image files. No device scanning, no frontend detection.
 
 
 ## Supported platforms

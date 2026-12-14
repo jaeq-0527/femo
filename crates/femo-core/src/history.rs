@@ -1,21 +1,35 @@
 //! Run history, kept in the app's own data folder (not next to the media).
 //!
-//! Every real run gets `<history>/<run id>/` with:
-//! - `run.json`: a journal updated at each stage and every few images while
+//! Every real run adds files named by its run ID directly in the history folder
+//! (on desktop: `logs\` next to FEMO.exe), so a run's files sort together:
+//! - `FEMO-run-<id>-journal.json`: a journal updated at each stage and every few images while
 //!   shrinking. If the device dies (battery, crash), the journal is left at the
 //!   last stage reached, so the next launch can tell the user the run was
 //!   interrupted, how far it got, and where the backup is.
-//! - `README.txt` and `FEMO-run-<id>-log.csv` once the run finishes, or a
-//!   README describing the error if it failed.
+//! - `FEMO-run-<id>-README.txt` and `FEMO-run-<id>-log.csv` once the run
+//!   finishes (same CSV name as next to the backup), or a README describing the
+//!   error if it failed.
 
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-use crate::storage::{join, Dir};
+use crate::storage::Dir;
 use crate::{FemoError, Result, RunReport};
 
-pub const JOURNAL_NAME: &str = "run.json";
+/// A run's files in the history folder: `FEMO-run-<id>-journal.json` etc.
+pub const RUN_PREFIX: &str = "FEMO-run-";
+pub const JOURNAL_SUFFIX: &str = "-journal.json";
+
+pub fn journal_name(id: &str) -> String {
+    format!("{RUN_PREFIX}{id}{JOURNAL_SUFFIX}")
+}
+pub fn readme_name(id: &str) -> String {
+    format!("{RUN_PREFIX}{id}-README.txt")
+}
+pub fn history_csv_name(id: &str) -> String {
+    crate::log::csv_name(id)
+}
 
 /// How often (in images) the journal is updated while shrinking.
 const JOURNAL_EVERY: usize = 25;
@@ -63,18 +77,17 @@ fn now() -> String {
 /// Writes the journal for one run.
 pub(crate) struct Journal<'a> {
     dir: &'a dyn Dir,
-    folder: String,
+    id: String,
     record: Mutex<RunRecord>,
 }
 
 impl<'a> Journal<'a> {
     pub(crate) fn start(history: &'a dyn Dir, mut record: RunRecord) -> Result<Self> {
         // The run ID was chosen to be free in the history folder (see plan()).
-        let folder = record.run_id.clone();
-        history.create_dir_all(&folder)?;
+        let id = record.run_id.clone();
         record.stage = Stage::Started;
         record.updated = now();
-        let j = Self { dir: history, folder, record: Mutex::new(record) };
+        let j = Self { dir: history, id, record: Mutex::new(record) };
         j.save()?;
         Ok(j)
     }
@@ -82,8 +95,8 @@ impl<'a> Journal<'a> {
     fn save(&self) -> Result<()> {
         let r = self.record.lock().unwrap();
         let json = serde_json::to_string_pretty(&*r)
-            .map_err(|e| FemoError::Io { path: JOURNAL_NAME.into(), source: std::io::Error::other(e) })?;
-        self.dir.write(&join(&self.folder, JOURNAL_NAME), json.as_bytes())
+            .map_err(|e| FemoError::Io { path: journal_name(&self.id).into(), source: std::io::Error::other(e) })?;
+        self.dir.write(&journal_name(&self.id), json.as_bytes())
     }
 
     pub(crate) fn stage(&self, stage: Stage, total: usize) {
@@ -115,8 +128,8 @@ impl<'a> Journal<'a> {
     }
 
     pub(crate) fn complete(&self, report: &RunReport) {
-        let _ = self.dir.write(&join(&self.folder, &crate::log::csv_name(&report.run_id)), crate::log::csv_log(report).as_bytes());
-        let _ = self.dir.write(&join(&self.folder, "README.txt"), crate::log::run_log(report).as_bytes());
+        let _ = self.dir.write(&history_csv_name(&self.id), crate::log::csv_log(report).as_bytes());
+        let _ = self.dir.write(&readme_name(&self.id), crate::log::run_log(report).as_bytes());
         self.stage(Stage::Completed, 0);
     }
 
@@ -129,7 +142,7 @@ impl<'a> Journal<'a> {
         }
         let _ = self.save();
         let r = self.record.lock().unwrap().clone();
-        let _ = self.dir.write(&join(&self.folder, "README.txt"), crate::log::problem_log(&r).as_bytes());
+        let _ = self.dir.write(&readme_name(&self.id), crate::log::problem_log(&r).as_bytes());
     }
 }
 
@@ -137,7 +150,7 @@ impl<'a> Journal<'a> {
 pub fn list_runs(history: &dyn Dir) -> Result<Vec<RunRecord>> {
     let mut runs = Vec::new();
     for f in history.list()?.files {
-        if f.rel.ends_with(&format!("/{JOURNAL_NAME}")) && f.rel.matches('/').count() == 1 {
+        if f.rel.starts_with(RUN_PREFIX) && f.rel.ends_with(JOURNAL_SUFFIX) && !f.rel.contains('/') {
             if let Ok(r) = serde_json::from_slice::<RunRecord>(&history.read(&f.rel)?) {
                 runs.push(r);
             }
@@ -155,7 +168,7 @@ pub fn list_runs(history: &dyn Dir) -> Result<Vec<RunRecord>> {
 pub fn interrupted_runs(history: &dyn Dir) -> Result<Vec<RunRecord>> {
     let runs: Vec<RunRecord> = list_runs(history)?.into_iter().filter(|r| r.interrupted()).collect();
     for r in &runs {
-        let _ = history.write(&join(&r.run_id, "README.txt"), crate::log::problem_log(r).as_bytes());
+        let _ = history.write(&readme_name(&r.run_id), crate::log::problem_log(r).as_bytes());
         let mut done = r.clone();
         done.error = Some(format!(
             "Interrupted while {} ({} of {} files). The device probably lost power or the app was closed.",
@@ -165,7 +178,7 @@ pub fn interrupted_runs(history: &dyn Dir) -> Result<Vec<RunRecord>> {
         ));
         done.stage = Stage::Failed;
         if let Ok(json) = serde_json::to_string_pretty(&done) {
-            let _ = history.write(&join(&r.run_id, JOURNAL_NAME), json.as_bytes());
+            let _ = history.write(&journal_name(&r.run_id), json.as_bytes());
         }
     }
     Ok(runs)
