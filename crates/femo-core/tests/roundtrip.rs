@@ -128,3 +128,24 @@ fn preview_writes_nothing_and_output_inside_media_is_refused() {
     assert!(matches!(e, Err(FemoError::OutputInsideMedia(_))));
     assert_eq!(fs::read_dir(&inside).unwrap().count(), 0);
 }
+
+#[test]
+fn read_only_originals_are_backed_up_and_shrunk() {
+    // Files copied off a handheld or SD card are often marked read-only.
+    let tmp = tempfile::tempdir().unwrap();
+    let media = make_media(tmp.path());
+    let before = snapshot(&media);
+    for f in files(&media) {
+        let mut perm = fs::metadata(&f).unwrap().permissions();
+        perm.set_readonly(true);
+        fs::set_permissions(&f, perm).unwrap();
+    }
+    let out = tmp.path().join("Downloads");
+    let r = run(&media, &out, false).unwrap();
+    assert_eq!(r.shrunk, 3);
+    assert!(r.failed.is_empty(), "{:?}", r.failed);
+    let backup = &r.plan.backup.as_ref().unwrap().folder;
+    assert_eq!(snapshot(backup), before);
+    // Backup copies are ordinary writable files (so they can be flushed and deleted).
+    assert!(files(backup).iter().all(|f| !fs::metadata(f).unwrap().permissions().readonly()));
+}

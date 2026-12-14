@@ -75,8 +75,7 @@ pub trait Dir: Send + Sync {
 pub(crate) fn copy_file(src: &dyn Dir, rel: &str, dst: &dyn Dir, dst_rel: &str, expected: u64) -> Result<u64> {
     match (src.local_path(rel), dst.local_path(dst_rel)) {
         (Some(a), Some(b)) => {
-            fs::copy(&a, &b).map_err(io(&a))?;
-            dst.flush(dst_rel)?;
+            copy_durable(&a, &b)?;
         }
         _ => {
             let data = src.read(rel)?;
@@ -112,12 +111,46 @@ fn sync_dir(dir: &Path) -> Result<()> {
 }
 
 fn sync_file(p: &Path) -> Result<()> {
-    fs::File::open(p).and_then(|f| f.sync_all()).map_err(io(p))?;
+    // Windows needs write access to flush a file to disk.
+    fs::OpenOptions::new().write(true).open(p).and_then(|f| f.sync_all()).map_err(io(p))?;
     if let Some(parent) = p.parent() {
         sync_dir(parent)?;
     }
     Ok(())
 }
+
+/// Copy a file's bytes into a brand-new file and flush it to storage.
+///
+/// Deliberately not `fs::copy`: on Windows that also copies the read-only
+/// attribute, and a read-only copy can't then be flushed ("Access is denied").
+/// The backup copy is an ordinary, writable file with identical contents.
+fn copy_durable(src: &Path, dest: &Path) -> Result<u64> {
+    let mut from = fs::File::open(src).map_err(io(src))?;
+    let mut to = fs::File::create(dest).map_err(io(dest))?;
+    let n = std::io::copy(&mut from, &mut to).map_err(io(dest))?;
+    to.sync_all().map_err(io(dest))?;
+    if let Some(parent) = dest.parent() {
+        sync_dir(parent)?;
+    }
+    Ok(n)
+}
+
+/// Windows refuses to replace or delete a read-only file. Clear the attribute
+/// first. (Elsewhere, replacing depends on the folder's permissions, not the
+/// file's, so nothing is needed.)
+#[cfg(windows)]
+fn make_writable(p: &Path) {
+    if let Ok(meta) = fs::symlink_metadata(p) {
+        let mut perm = meta.permissions();
+        if perm.readonly() {
+            perm.set_readonly(false);
+            let _ = fs::set_permissions(p, perm);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn make_writable(_p: &Path) {}
 
 fn io(path: &Path) -> impl FnOnce(std::io::Error) -> FemoError + '_ {
     move |source| FemoError::Io { path: path.to_path_buf(), source }
@@ -135,7 +168,8 @@ impl LocalDir {
         if !path.is_dir() {
             return Err(FemoError::NotAFolder(path.to_path_buf()));
         }
-        let root = fs::canonicalize(path).map_err(io(path))?;
+        // dunce gives normal "C:\..." paths on Windows instead of the "\\?\C:\..." form.
+        let root = dunce::canonicalize(path).map_err(io(path))?;
         Ok(Self { root })
     }
 
@@ -228,6 +262,9 @@ impl Dir for LocalDir {
             f.write_all(data).map_err(io(&tmp))?;
             f.sync_all().map_err(io(&tmp))?; // on storage before it replaces anything
         }
+        // Shrinking in place replaces the original; it may be marked read-only
+        // (common for files copied off a handheld or SD card).
+        make_writable(&p);
         fs::rename(&tmp, &p).map_err(|e| {
             let _ = fs::remove_file(&tmp);
             FemoError::Io { path: p.clone(), source: e }
@@ -253,6 +290,13 @@ impl Dir for LocalDir {
 
     fn remove_dir_all(&self, rel: &str) -> Result<()> {
         let p = self.p(rel);
+        if fs::remove_dir_all(&p).is_ok() {
+            return Ok(());
+        }
+        // Read-only files block deletion on Windows: clear them and retry.
+        for e in WalkDir::new(&p).into_iter().filter_map(|e| e.ok()) {
+            make_writable(e.path());
+        }
         fs::remove_dir_all(&p).map_err(io(&p))
     }
 

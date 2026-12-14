@@ -57,10 +57,11 @@ struct App {
     media: Option<PathBuf>,
     scan: Option<ScanReport>,
 
-    screen_w: u32,
-    screen_h: u32,
+    /// Typed into plain text boxes; empty until the user types.
+    screen_w: String,
+    screen_h: String,
     size: Option<SizeChoice>,
-    custom_size: u32,
+    custom_size: String,
 
     backup_dir: Option<PathBuf>,
     skip_backup: bool,
@@ -97,10 +98,10 @@ impl App {
             interrupted,
             media: None,
             scan: None,
-            screen_w: 0,
-            screen_h: 0,
+            screen_w: String::new(),
+            screen_h: String::new(),
             size: None,
-            custom_size: 480,
+            custom_size: String::new(),
             backup_dir: None,
             skip_backup: false,
             show_skip_popup: false,
@@ -141,8 +142,8 @@ impl App {
             });
         }
         if let Some((w, h)) = var("FEMO_DEMO_SCREEN").and_then(|s| s.split_once('x').map(|(a, b)| (a.parse().ok(), b.parse().ok()))) {
-            self.screen_w = w.unwrap_or(0);
-            self.screen_h = h.unwrap_or(0);
+            self.screen_w = w.map(|v: u32| v.to_string()).unwrap_or_default();
+            self.screen_h = h.map(|v: u32| v.to_string()).unwrap_or_default();
         }
         if let Some(size) = var("FEMO_DEMO_SIZE").and_then(|s| s.parse().ok()) {
             self.size = Some(SizeChoice::Suggested(size));
@@ -158,7 +159,7 @@ impl App {
     fn target_size(&self) -> Option<u32> {
         match self.size? {
             SizeChoice::Suggested(s) => Some(s),
-            SizeChoice::Custom => (self.custom_size >= 16).then_some(self.custom_size),
+            SizeChoice::Custom => parse_px(&self.custom_size).filter(|&v| v >= 16),
         }
     }
 
@@ -304,6 +305,21 @@ fn mb(bytes: u64) -> String {
     }
 }
 
+/// A plain text box for a whole number of pixels. Non-digits are dropped as you type.
+fn number_box(ui: &mut egui::Ui, value: &mut String, hint: &str) -> egui::Response {
+    let r = ui.add(egui::TextEdit::singleline(value).hint_text(hint).desired_width(120.0));
+    if r.changed() {
+        value.retain(|c| c.is_ascii_digit());
+        value.truncate(5);
+    }
+    r
+}
+
+/// Parse a typed pixel count; `None` if empty or zero.
+fn parse_px(s: &str) -> Option<u32> {
+    s.trim().parse().ok().filter(|&v: &u32| v > 0)
+}
+
 /// "1 image", "2 images".
 fn n(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
@@ -400,11 +416,12 @@ impl eframe::App for App {
                 let have_scan = self.scan.as_ref().is_some_and(|s| !s.images.is_empty());
                 step_header(ui, 2, "Choose a size", have_scan);
                 if have_scan {
+                    ui.label("Type your handheld's screen resolution:");
                     ui.horizontal(|ui| {
-                        ui.label("Your handheld's screen:");
-                        let w = ui.add(egui::DragValue::new(&mut self.screen_w).range(0..=8000).suffix(" px"));
-                        ui.label("×");
-                        let h = ui.add(egui::DragValue::new(&mut self.screen_h).range(0..=8000).suffix(" px"));
+                        let w = number_box(ui, &mut self.screen_w, "width, e.g. 1280");
+                        ui.label("by");
+                        let h = number_box(ui, &mut self.screen_h, "height, e.g. 720");
+                        ui.label("pixels");
                         if w.changed() || h.changed() {
                             self.size = None;
                             self.invalidate();
@@ -414,33 +431,44 @@ impl eframe::App for App {
                     // Borrow the scan out of `self` while the widgets below edit other fields.
                     let scan = self.scan.take().unwrap();
                     let mut new_size = self.size;
-                    if self.screen_w > 0 && self.screen_h > 0 {
-                        for s in suggest_targets(self.screen_w, self.screen_h) {
-                            let sum = scan.summary(Target::square(s.size));
-                            let label = format!(
-                                "{} ({} px){}   {} to shrink, about {} to {}",
-                                s.label,
-                                s.size,
-                                if s.recommended { ", recommended" } else { "" },
-                                sum.over_count,
-                                mb(sum.total_bytes),
-                                mb(sum.estimated_total_after)
-                            );
-                            ui.radio_value(&mut new_size, Some(SizeChoice::Suggested(s.size)), label);
+                    match (parse_px(&self.screen_w), parse_px(&self.screen_h)) {
+                        (Some(w), Some(h)) => {
+                            for s in suggest_targets(w, h) {
+                                let sum = scan.summary(Target::square(s.size));
+                                let label = format!(
+                                    "{} ({} px){}   {} to shrink, {} to an ESTIMATED {}",
+                                    s.label,
+                                    s.size,
+                                    if s.recommended { ", recommended" } else { "" },
+                                    sum.over_count,
+                                    mb(sum.total_bytes),
+                                    mb(sum.estimated_total_after)
+                                );
+                                ui.radio_value(&mut new_size, Some(SizeChoice::Suggested(s.size)), label);
+                            }
                         }
-                    } else {
-                        ui.weak("Enter your screen size to see suggestions, or use a custom size.");
+                        _ => {
+                            ui.weak("Suggested sizes appear here once you type both numbers. Or enter your own size below.");
+                        }
                     }
                     ui.horizontal(|ui| {
                         ui.radio_value(&mut new_size, Some(SizeChoice::Custom), "Custom:");
-                        let r = ui.add(egui::DragValue::new(&mut self.custom_size).range(16..=4096).suffix(" px"));
+                        let r = number_box(ui, &mut self.custom_size, "e.g. 480");
+                        ui.label("pixels");
                         if r.changed() {
                             new_size = Some(SizeChoice::Custom);
                             self.invalidate();
                         }
                         if new_size == Some(SizeChoice::Custom) {
-                            let sum = scan.summary(Target::square(self.custom_size));
-                            ui.label(format!("{} to shrink, about {} to {}", sum.over_count, mb(sum.total_bytes), mb(sum.estimated_total_after)));
+                            if let Some(px) = parse_px(&self.custom_size).filter(|&v| v >= 16) {
+                                let sum = scan.summary(Target::square(px));
+                                ui.label(format!(
+                                    "{} to shrink, {} to an ESTIMATED {}",
+                                    sum.over_count,
+                                    mb(sum.total_bytes),
+                                    mb(sum.estimated_total_after)
+                                ));
+                            }
                         }
                     });
                     self.scan = Some(scan);
@@ -448,6 +476,7 @@ impl eframe::App for App {
                         self.size = new_size;
                         self.invalidate();
                     }
+                    ui.weak("Sizes after shrinking are estimates; the real result is shown when it's done.");
                     ui.weak("Smaller saves more space; art may look soft if shown full-screen.");
                 }
 
@@ -498,7 +527,11 @@ impl eframe::App for App {
                             n(plan.shrink_count(), "image", "images"),
                             n(plan.entries.len() - plan.shrink_count(), "other file", "other files")
                         ));
-                        ui.label(format!("Folder: {} now, about {} after.", mb(plan.total_bytes()), mb(plan.estimated_output_bytes())));
+                        ui.label(format!(
+                            "Folder: {} now, ESTIMATED {} after.",
+                            mb(plan.total_bytes()),
+                            mb(plan.estimated_output_bytes())
+                        ));
                         ui.label(format!("Free space: {} needed, {} available. OK", mb(plan.space_needed), mb(plan.space_available)));
                         ui.add_space(6.0);
                         match &plan.backup {
@@ -536,7 +569,7 @@ impl eframe::App for App {
                         Ok(r) => {
                             ui.heading("Done");
                             ui.label(format!(
-                                "Shrunk {}. Folder: {} to {}.",
+                                "Shrunk {}. Folder: {} to {} (actual).",
                                 n(r.shrunk, "image", "images"),
                                 mb(r.bytes_before),
                                 mb(r.bytes_after)
