@@ -1,0 +1,16 @@
+[package]
+name = "femo-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "FEMO windowed app (portable FEMO.exe)"
+
+[[bin]]
+name = "FEMO"
+path = "src/main.rs"
+
+[dependencies]
+femo-core = { path = "../femo-core" }
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "common-controls-v6"] }
+dirs = "6"
