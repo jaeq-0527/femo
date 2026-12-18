@@ -3,13 +3,19 @@ name: build
 on:
   push:
     branches: [main]
-    tags: ["v*"]
     # Docs-only changes don't change the app, so they don't need a build.
     paths-ignore: ["**.md", "LICENSE"]
   pull_request:
     paths-ignore: ["**.md", "LICENSE"]
   # "Run workflow" button on the Actions tab, to build on demand.
   workflow_dispatch:
+  # Publishing a release on GitHub builds the apps and attaches FEMO.exe and FEMO.apk to it.
+  release:
+    types: [published]
+
+# Needed to attach files to a release.
+permissions:
+  contents: write
 
 # A new commit cancels any build still running for an older one: only the latest matters.
 concurrency:
@@ -29,6 +35,9 @@ jobs:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test -p femo-core
+      # The Android bridge uses Unix file descriptors, so it's tested on Linux only.
+      - if: runner.os == 'Linux'
+        run: cargo test -p femo-ffi
 
   build:
     needs: test
@@ -57,3 +66,59 @@ jobs:
         with:
           name: FEMO-${{ matrix.target }}
           path: target/${{ matrix.target }}/release/${{ matrix.bin }}
+      # Releases get the Windows app only (the Mac build is for development).
+      - name: Attach FEMO.exe to the release
+        if: github.event_name == 'release' && matrix.target == 'x86_64-pc-windows-msvc'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" "target/${{ matrix.target }}/release/FEMO.exe" --clobber
+
+  # Android APK: Rust engine for ARM (64- and 32-bit) + Kotlin app.
+  android:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: "8.14.3"
+      - run: cargo install cargo-ndk --locked
+      - name: Build Rust engine + Kotlin bindings
+        run: bash android/build-rust.sh
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
+      # The signing key lives in repo secrets so every build can update the last
+      # one without uninstalling. Without the secrets, a debug-signed APK is built.
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.FEMO_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/femo.jks"
+            echo "FEMO_KEYSTORE=$RUNNER_TEMP/femo.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No FEMO_KEYSTORE_B64 secret: building a debug-signed APK."
+          fi
+      - run: gradle -p android assembleRelease
+        env:
+          FEMO_KEYSTORE_PASSWORD: ${{ secrets.FEMO_KEYSTORE_PASSWORD }}
+          FEMO_KEY_ALIAS: ${{ secrets.FEMO_KEY_ALIAS }}
+          FEMO_KEY_PASSWORD: ${{ secrets.FEMO_KEY_PASSWORD }}
+      - run: cp android/app/build/outputs/apk/release/app-release.apk FEMO.apk
+      - uses: actions/upload-artifact@v6
+        with:
+          name: FEMO-android
+          path: FEMO.apk
+      - name: Attach FEMO.apk to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" FEMO.apk --clobber
