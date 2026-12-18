@@ -82,7 +82,8 @@ fn in_place_keeps_full_dropin_backup() {
     let readme = fs::read_to_string(backup.parent().unwrap().join("README.txt")).unwrap();
     assert!(readme.contains("FULL BACKUP of the snes folder"));
     assert!(readme.contains("Images shrunk:            3"));
-    assert!(readme.contains(&format!("FEMO-run-{}-log.csv in FEMO's logs folder", r.run_id)));
+    assert!(readme.contains(&format!("FEMO-run-{}-log.csv", r.run_id)));
+    assert!(readme.contains("In FEMO's logs folder, next to FEMO.exe"));
     let mut beside: Vec<_> = fs::read_dir(backup.parent().unwrap()).unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
     beside.sort();

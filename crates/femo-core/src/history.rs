@@ -60,6 +60,9 @@ pub struct RunRecord {
     pub done: usize,
     pub total: usize,
     pub error: Option<String>,
+    /// One-line result once completed, e.g. "Shrunk 643 images: 112.4 MB to 100.5 MB".
+    #[serde(default)]
+    pub result: Option<String>,
 }
 
 impl RunRecord {
@@ -130,6 +133,7 @@ impl<'a> Journal<'a> {
     pub(crate) fn complete(&self, report: &RunReport) {
         let _ = self.dir.write(&history_csv_name(&self.id), crate::log::csv_log(report).as_bytes());
         let _ = self.dir.write(&readme_name(&self.id), crate::log::run_log(report).as_bytes());
+        self.record.lock().unwrap().result = Some(crate::log::one_line(report));
         self.stage(Stage::Completed, 0);
     }
 

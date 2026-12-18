@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["crates/femo-core", "crates/femo-gui"]
+members = ["crates/femo-core", "crates/femo-gui", "crates/femo-ffi"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.3.0" # FEMO's version for every app (the Android build reads it from here)
 edition = "2021"
 license = "MIT"
 

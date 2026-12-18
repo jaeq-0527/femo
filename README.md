@@ -81,6 +81,14 @@ logs\FEMO-run-2612132125-journal.json   progress journal (updated every 25 image
   twice in the same minute).
 - **Shrink only, never bigger.** Nothing is upscaled. If shrinking would make a file larger
   in bytes, it's left as-is and reported.
+- **Re-saves no higher than the original quality.** A JPEG keeps the quality it was saved at
+  (capped at 85), so shrinking never bloats an already-compressed file.
+- **Palette PNGs stay palette PNGs.** If a shrunk PNG comes out bigger in full colour,
+  FEMO saves it with a colour palette instead: the original's own colours when it had a
+  palette, or 256 colours for logos and icons. This is a trade-off: edges and soft glows
+  can be a touch less smooth when zoomed in. At handheld size we couldn't see a
+  difference in testing, and it means these images actually get shrunk instead of staying
+  at full size. Photo-like images (thousands of colours) never get a palette.
 - **Same name, same format.** FEMO writes the format the file *actually* contains: a JPEG
   saved as `.png` by a scraper stays a JPEG.
 - **File types shrunk:** PNG, JPEG, WebP and BMP (still images only). Anything else in the
@@ -120,11 +128,19 @@ code-signed: click **More info → Run anyway**.
 
 FEMO remembers your media folder and backup location for next time (Windows:
 `FEMO-settings.json` next to `FEMO.exe`). The **?** button at the top shows how it
-works. Light or dark follows your system setting.
+works, and the **clock** button lists past runs with their logs. Light or dark follows
+your system setting.
 
 **Android:** install `FEMO.apk`, then the same steps. The screen resolution is filled in
 from the device, and **Choose backup location…** opens in `Download/FEMO backups`:
 tap **Use this folder**.
+
+## Releases
+
+Publishing a release on GitHub (Releases → Draft a new release → new tag like `v0.3.0`
+→ Publish) starts a build that attaches `FEMO.exe` and `FEMO.apk` to that release after
+about 15–20 minutes. Bump `version` in `Cargo.toml` first: every app reads its version
+from there.
 
 ## Getting the executable
 
@@ -147,8 +163,6 @@ tools/             make_sample_media.py: builds a test folder with tricky cases
 
 ## Known limitations
 
-- **Palette PNGs** (256-colour) come back as full colour, which is often bigger, so they
-  are kept as-is. Fix later: re-quantize to a palette when the source was one.
 - **Size estimates** before a run are based on pixel count and are rough. They can be
   well off for PNGs. Label them "about" in any UI.
 - **Save-to needs room for a full copy of the folder.** On Android, Downloads is usually

@@ -1018,13 +1018,15 @@ dependencies = [
 
 [[package]]
 name = "femo-core"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "chrono",
+ "color_quant",
  "dirs",
  "dunce",
  "fs4",
  "image",
+ "png",
  "rayon",
  "serde",
  "serde_json",
@@ -1036,7 +1038,7 @@ dependencies = [
 
 [[package]]
 name = "femo-ffi"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "femo-core",
  "image",
@@ -1046,7 +1048,7 @@ dependencies = [
 
 [[package]]
 name = "femo-gui"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "dirs",
  "eframe",

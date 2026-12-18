@@ -315,6 +315,7 @@ pub fn optimize(
             done: 0,
             total: 0,
             error: None,
+            result: None,
         })?),
         None => None,
     };
@@ -534,7 +535,9 @@ fn shrink_in_place(
     })
 }
 
-/// Decode, resize to fit `target`, re-encode in the same format. `None` if it can't be decoded or written.
+/// Decode, resize to fit `target`, re-encode in the same format. `None` if it can't
+/// be decoded or written. The result may still be bigger than the original; the
+/// caller keeps the original then.
 fn shrink(original: &[u8], target: Target, q: u8) -> Option<Vec<u8>> {
     let reader = ImageReader::new(Cursor::new(original)).with_guessed_format().ok()?;
     let format = reader.format()?;
@@ -542,7 +545,20 @@ fn shrink(original: &[u8], target: Target, q: u8) -> Option<Vec<u8>> {
     let (nw, nh) = target.fit_dimensions(img.width(), img.height());
     let resized = img.resize_exact(nw, nh, FilterType::Lanczos3);
     let lossy_webp = format == ImageFormat::WebP && webp_is_lossy(original);
-    encode(&resized, format, q, lossy_webp).ok()
+    // JPEG: never re-save at a higher quality than the original was saved at.
+    let q = match format {
+        ImageFormat::Jpeg => crate::reencode::jpeg_quality(original).map_or(q, |orig| orig.min(q)),
+        _ => q,
+    };
+    let full = encode(&resized, format, q, lossy_webp).ok()?;
+    if format == ImageFormat::Png && full.len() >= original.len() {
+        // Full colour came out bigger: try palette versions (same look at handheld size).
+        let candidates = crate::reencode::png_candidates(original, &img.to_rgba8(), &resized.to_rgba8());
+        if let Some(smaller) = candidates.into_iter().find(|c| c.len() < original.len()) {
+            return Some(smaller);
+        }
+    }
+    Some(full)
 }
 
 /// True if a WebP file uses lossy (VP8) compression rather than lossless (VP8L).

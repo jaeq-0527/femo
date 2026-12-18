@@ -439,6 +439,8 @@ pub struct PastRun {
     /// Where the backup is; `None` = backup skipped.
     pub backup: Option<String>,
     pub error: Option<String>,
+    /// e.g. "Shrunk 643 images: 112.4 MB to 100.5 MB" (completed runs only).
+    pub result: Option<String>,
     /// README file name inside the history folder.
     pub readme_name: String,
 }
@@ -456,6 +458,7 @@ fn past(r: core::RunRecord) -> PastRun {
         started: r.started,
         media_name: r.media_name,
         error: r.error,
+        result: r.result,
     }
 }
 

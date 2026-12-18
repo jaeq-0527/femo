@@ -49,6 +49,17 @@ pub fn csv_log(r: &RunReport) -> String {
     s
 }
 
+/// Short result for lists of past runs.
+pub(crate) fn one_line(r: &RunReport) -> String {
+    let n = r.shrunk;
+    format!(
+        "Shrunk {n} image{}: {} to {}",
+        if n == 1 { "" } else { "s" },
+        mb(r.bytes_before),
+        mb(r.bytes_after)
+    )
+}
+
 fn mb(bytes: u64) -> String {
     format!("{:.1} MB", bytes as f64 / 1_048_576.0)
 }
@@ -163,8 +174,12 @@ pub fn run_log(r: &RunReport) -> String {
         &r.failed.iter().map(|(p, e)| format!("{}: {e}", p.display())).collect::<Vec<_>>());
     let _ = writeln!(s);
     let _ = writeln!(s, "Full list of every file and what happened to it:");
-    let _ = writeln!(s, "  {} in FEMO's logs folder (next to FEMO.exe).", csv_name(&r.run_id));
-    let _ = writeln!(s, "  Open it in Excel or Google Sheets.");
+    let _ = writeln!(s, "  {}", csv_name(&r.run_id));
+    if cfg!(target_os = "android") {
+        let _ = writeln!(s, "  In the FEMO app: tap the clock button (Past runs), open this run and tap Share.");
+    } else {
+        let _ = writeln!(s, "  In FEMO's logs folder, next to FEMO.exe. Open it in Excel or Google Sheets.");
+    }
     s
 }
 

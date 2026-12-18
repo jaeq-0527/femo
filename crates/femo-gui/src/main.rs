@@ -101,6 +101,8 @@ struct App {
     settings: Settings,
     /// "How it works": opens by itself on the very first launch, then only from "?".
     show_help: bool,
+    /// Past runs window; `None` = closed.
+    past_runs: Option<Vec<RunRecord>>,
     interrupted: Vec<RunRecord>,
 
     media: Option<PathBuf>,
@@ -149,6 +151,7 @@ impl App {
             history,
             settings,
             show_help,
+            past_runs: None,
             interrupted,
             media: None,
             scan: None,
@@ -215,6 +218,16 @@ impl App {
         self.show_skip_popup = var("FEMO_DEMO_SKIP_POPUP").is_some();
         self.demo_preview = var("FEMO_DEMO_PREVIEW").is_some();
         self.demo_run = var("FEMO_DEMO_RUN").is_some();
+        if var("FEMO_DEMO_PAST").is_some() {
+            let mut runs = self
+                .history
+                .as_ref()
+                .and_then(|h| LocalDir::open_or_create(h).ok())
+                .and_then(|h| femo_core::list_runs(&h).ok())
+                .unwrap_or_default();
+            runs.sort_by(|a, b| b.run_id.cmp(&a.run_id));
+            self.past_runs = Some(runs);
+        }
         self
     }
 
@@ -433,8 +446,19 @@ impl eframe::App for App {
 
         egui::CentralPanel::default().show(root, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
-                if theme::header(ui) {
+                let clicks = theme::header(ui);
+                if clicks.help {
                     self.show_help = true;
+                }
+                if clicks.history {
+                    let mut runs = self
+                        .history
+                        .as_ref()
+                        .and_then(|h| LocalDir::open_or_create(h).ok())
+                        .and_then(|h| femo_core::list_runs(&h).ok())
+                        .unwrap_or_default();
+                    runs.sort_by(|a, b| b.run_id.cmp(&a.run_id));
+                    self.past_runs = Some(runs);
                 }
 
                 // Runs cut off last time (battery died, app closed).
@@ -717,6 +741,55 @@ impl eframe::App for App {
                 }
             });
         });
+
+        // Past runs (clock button): newest first, each with its log.
+        if let Some(runs) = &self.past_runs {
+            let mut close = false;
+            egui::Modal::new(egui::Id::unique("past_runs")).show(ctx, |ui| {
+                ui.set_max_width(520.0);
+                ui.heading("Past runs");
+                ui.add_space(6.0);
+                if runs.is_empty() {
+                    ui.label("No runs yet. Each run's log shows up here.");
+                }
+                egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                    for r in runs {
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.label(egui::RichText::new(format!("{}  ·  {}", &r.started[..r.started.len().min(16)], r.media_name)).strong().color(ui.visuals().text_color()));
+                            if r.interrupted() {
+                                ui.colored_label(theme::warn(ui), format!("Didn't finish (stopped while {}).", stage_words(r.stage)));
+                            } else if let Some(e) = &r.error {
+                                ui.colored_label(theme::danger(ui), format!("Failed: {e}"));
+                            } else {
+                                ui.label(r.result.clone().unwrap_or_else(|| "Completed.".into()));
+                            }
+                            ui.weak(if r.backup.is_some() { "Backup made" } else { "No backup" });
+                            if let Some(h) = &self.history {
+                                if ui.button("Open log").clicked() {
+                                    open_in_file_manager(&h.join(femo_core::readme_name(&r.run_id)));
+                                }
+                            }
+                        });
+                        ui.add_space(4.0);
+                    }
+                });
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.add(theme::primary_button(ui, "Close")).clicked() {
+                        close = true;
+                    }
+                    if let Some(h) = &self.history {
+                        if ui.button("Open logs folder").clicked() {
+                            open_in_file_manager(h);
+                        }
+                    }
+                });
+            });
+            if close {
+                self.past_runs = None;
+            }
+        }
 
         // "How it works" (first launch, and the "?" button).
         if self.show_help {

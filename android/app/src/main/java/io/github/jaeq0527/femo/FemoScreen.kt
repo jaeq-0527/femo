@@ -58,6 +58,16 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import kotlin.math.cos
+import kotlin.math.sin
+import uniffi.femo_ffi.PastRun
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import uniffi.femo_ffi.RunStage
@@ -138,7 +148,7 @@ fun FemoScreen(vm: FemoViewModel) {
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Header(onHelp = vm::openHelp)
+            Header(onHistory = vm::openPastRuns, onHelp = vm::openHelp)
 
             if (vm.interrupted.isNotEmpty()) InterruptedBanner(vm)
 
@@ -278,6 +288,7 @@ fun FemoScreen(vm: FemoViewModel) {
     }
 
     if (vm.showHelp) HowItWorks(vm::closeHelp)
+    vm.pastRuns?.let { PastRuns(vm, it) }
 
     // "Skip backup?" warning. "Go back" is the safe, highlighted choice.
     if (vm.showSkipDialog) {
@@ -398,7 +409,7 @@ private fun InterruptedBanner(vm: FemoViewModel) {
 // ---------------------------------------------------------------------------
 
 @Composable
-private fun Header(onHelp: () -> Unit) {
+private fun Header(onHistory: () -> Unit, onHelp: () -> Unit) {
     val p = LocalPalette.current
     Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.Top) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -406,8 +417,98 @@ private fun Header(onHelp: () -> Unit) {
             Text("FRONTEND MEDIA OPTIMIZER", style = Type.tagline, color = p.weak)
             Small("Shrink frontend artwork so it fits your handheld's screen.")
         }
+        HistoryButton(onHistory)
         HelpButton(onHelp)
     }
+}
+
+/** Round clock-with-arrow button (like a browser's history): opens Past runs. */
+@Composable
+private fun HistoryButton(onClick: () -> Unit) {
+    val p = LocalPalette.current
+    Box(
+        Modifier
+            .size(44.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = "Past runs" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(32.dp).border(2.dp, p.accent, CircleShape).background(p.accentSoft, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(Modifier.size(18.dp)) { drawHistoryIcon(p.accent) }
+        }
+    }
+}
+
+/** Clock face as an arc with a gap at the upper left, arrowhead turning back in
+ *  time, and two clock hands. */
+private fun DrawScope.drawHistoryIcon(color: Color) {
+    val w = size.minDimension * 0.13f
+    val r = size.minDimension / 2 - w
+    val c = center
+    // Angles: 0 = 3 o'clock, increasing clockwise. Gap from 180° to 240°.
+    drawArc(
+        color, startAngle = 240f, sweepAngle = 300f, useCenter = false,
+        topLeft = Offset(c.x - r, c.y - r), size = Size(r * 2, r * 2),
+        style = Stroke(width = w, cap = StrokeCap.Round),
+    )
+    // Arrowhead at the 240° end, pointing back (anticlockwise).
+    val a = Math.toRadians(240.0)
+    val tip = Offset(c.x + r * cos(a).toFloat(), c.y + r * sin(a).toFloat())
+    val dir = Offset(sin(a).toFloat(), -cos(a).toFloat()) // anticlockwise tangent
+    val side = Offset(-dir.y, dir.x)
+    val len = r * 0.55f
+    val head = Path().apply {
+        moveTo(tip.x + dir.x * len * 0.6f, tip.y + dir.y * len * 0.6f)
+        lineTo(tip.x - dir.x * len * 0.4f + side.x * len * 0.55f, tip.y - dir.y * len * 0.4f + side.y * len * 0.55f)
+        lineTo(tip.x - dir.x * len * 0.4f - side.x * len * 0.55f, tip.y - dir.y * len * 0.4f - side.y * len * 0.55f)
+        close()
+    }
+    drawPath(head, color)
+    // Hands: 12 o'clock and about 4 o'clock.
+    drawLine(color, c, Offset(c.x, c.y - r * 0.55f), strokeWidth = w, cap = StrokeCap.Round)
+    drawLine(color, c, Offset(c.x + r * 0.4f, c.y + r * 0.25f), strokeWidth = w, cap = StrokeCap.Round)
+}
+
+/** Every run, newest first, with its result and log. */
+@Composable
+private fun PastRuns(vm: FemoViewModel, runs: List<PastRun>) {
+    val p = LocalPalette.current
+    AlertDialog(
+        onDismissRequest = vm::closePastRuns,
+        title = { Text("Past runs", style = Type.heading) },
+        text = {
+            if (runs.isEmpty()) {
+                Body("No runs yet. Each run's log shows up here.")
+            } else {
+                Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    for (r in runs) {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, p.cardStroke, RoundedCornerShape(10.dp))
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text("${r.started.take(16)}  ·  ${r.mediaName}", style = Type.bold, color = p.text)
+                            val (line, colour) = when {
+                                r.interrupted -> "Didn't finish (stopped while ${r.stage})." to p.warn
+                                r.error != null -> "Failed: ${r.error}" to p.danger
+                                else -> (r.result ?: "Completed.") to p.text
+                            }
+                            Text(line, style = Type.small, color = colour)
+                            Text(if (r.backup != null) "Backup made" else "No backup", style = Type.small, color = p.weak)
+                            TextButton(onClick = { vm.showLog(r.readmeName) }) { Text("Open log", style = Type.body, color = p.accent) }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = vm::closePastRuns) { Text("Close", style = Type.body) } },
+        containerColor = p.card,
+    )
 }
 
 /** Round "?" button: opens "How it works". */

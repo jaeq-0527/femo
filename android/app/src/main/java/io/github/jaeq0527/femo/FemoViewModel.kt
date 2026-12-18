@@ -94,6 +94,21 @@ class FemoViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Past runs list; `null` = closed. */
+    var pastRuns by mutableStateOf<List<PastRun>?>(null); private set
+
+    fun openPastRuns() {
+        viewModelScope.launch {
+            pastRuns = withContext(Dispatchers.IO) {
+                runCatching { uniffi.femo_ffi.pastRuns(historyDir.path) }.getOrDefault(emptyList())
+            }
+        }
+    }
+
+    fun closePastRuns() {
+        pastRuns = null
+    }
+
     fun openHelp() {
         showHelp = true
     }

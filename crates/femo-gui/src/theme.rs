@@ -154,10 +154,17 @@ fn visuals(mut v: egui::Visuals, p: &Palette) -> egui::Visuals {
     v
 }
 
-/// "FEMO" title with a small tagline and the "?" button. Returns true when "?" is clicked.
+/// Which header button was clicked.
+#[derive(Default)]
+pub struct HeaderClicks {
+    pub history: bool,
+    pub help: bool,
+}
+
+/// "FEMO" title with a small tagline, the Past runs (clock) button and the "?" button.
 /// (Light/dark follows Windows.)
-pub fn header(ui: &mut egui::Ui) -> bool {
-    let mut help = false;
+pub fn header(ui: &mut egui::Ui) -> HeaderClicks {
+    let mut clicks = HeaderClicks::default();
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
             ui.label(egui::RichText::new("FEMO").text_style(TextStyle::Name("title".into())).color(accent(ui)));
@@ -168,11 +175,45 @@ pub fn header(ui: &mut egui::Ui) -> bool {
             );
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
-            help = help_button(ui);
+            // Right to left: "?" at the far right, the clock to its left.
+            clicks.help = help_button(ui);
+            ui.add_space(4.0);
+            clicks.history = history_button(ui);
         });
     });
     ui.label(egui::RichText::new("Shrink frontend artwork so it fits your handheld's screen.").color(pal(ui).weak));
-    help
+    clicks
+}
+
+/// Round clock-with-arrow button (like a browser's history) that opens Past runs.
+fn history_button(ui: &mut egui::Ui) -> bool {
+    let p = pal(ui);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(32.0, 32.0), egui::Sense::click());
+    let resp = resp.on_hover_text("Past runs");
+    let col = if resp.hovered() { p.accent_hover } else { p.accent };
+    let painter = ui.painter();
+    let c = rect.center();
+    painter.circle(c, 15.0, p.accent_soft, Stroke::new(2.0, col));
+    // Clock face as an arc with a gap at the upper left (angles: 0 = 3 o'clock, clockwise).
+    let r = 7.5;
+    let w = 1.8;
+    let pt = |deg: f32| c + egui::vec2(deg.to_radians().cos(), deg.to_radians().sin()) * r;
+    let arc: Vec<egui::Pos2> = (0..=30).map(|i| pt(240.0 + 300.0 * i as f32 / 30.0)).collect();
+    painter.add(egui::Shape::line(arc, Stroke::new(w, col)));
+    // Arrowhead at the 240° end, pointing back in time (anticlockwise).
+    let a = 240f32.to_radians();
+    let tip = pt(240.0);
+    let dir = egui::vec2(a.sin(), -a.cos());
+    let side = egui::vec2(-dir.y, dir.x);
+    painter.add(egui::Shape::convex_polygon(
+        vec![tip + dir * 2.6, tip - dir * 1.8 + side * 2.6, tip - dir * 1.8 - side * 2.6],
+        col,
+        Stroke::NONE,
+    ));
+    // Hands.
+    painter.line_segment([c, c + egui::vec2(0.0, -4.2)], Stroke::new(w, col));
+    painter.line_segment([c, c + egui::vec2(3.0, 1.9)], Stroke::new(w, col));
+    resp.clicked()
 }
 
 /// Round "?" button that opens "How it works".

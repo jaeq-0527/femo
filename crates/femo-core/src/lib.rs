@@ -21,6 +21,7 @@ mod history;
 mod layout;
 mod log;
 mod optimize;
+mod reencode;
 mod scan;
 mod storage;
 mod target;

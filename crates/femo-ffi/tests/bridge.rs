@@ -155,7 +155,9 @@ fn full_run_with_backup() {
 
     // Logs in the app's history folder.
     assert!(history.join(&r.readme_name).exists() && history.join(&r.csv_name).exists());
-    assert_eq!(past_runs(history.to_string_lossy().into()).unwrap().len(), 1);
+    let runs = past_runs(history.to_string_lossy().into()).unwrap();
+    assert_eq!(runs.len(), 1);
+    assert!(runs[0].result.as_deref().unwrap_or("").starts_with("Shrunk 6 images"), "{:?}", runs[0].result);
     assert!(interrupted_runs(history.to_string_lossy().into()).unwrap().is_empty());
 
     // Backup finished before shrinking started.
