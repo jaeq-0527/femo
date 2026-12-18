@@ -171,10 +171,11 @@ pub fn interrupted_runs(history: &dyn Dir) -> Result<Vec<RunRecord>> {
         let _ = history.write(&readme_name(&r.run_id), crate::log::problem_log(r).as_bytes());
         let mut done = r.clone();
         done.error = Some(format!(
-            "Interrupted while {} ({} of {} files). The device probably lost power or the app was closed.",
+            "Interrupted while {} ({} of {} {}). The device probably lost power or the app was closed.",
             stage_words(r.stage),
             r.done,
-            r.total
+            r.total,
+            progress_unit(r.stage)
         ));
         done.stage = Stage::Failed;
         if let Ok(json) = serde_json::to_string_pretty(&done) {
@@ -182,6 +183,12 @@ pub fn interrupted_runs(history: &dyn Dir) -> Result<Vec<RunRecord>> {
         }
     }
     Ok(runs)
+}
+
+/// What progress counts in a stage: every file while backing up, only the images
+/// being shrunk while shrinking.
+pub fn progress_unit(stage: Stage) -> &'static str {
+    if stage == Stage::Shrinking { "images" } else { "files" }
 }
 
 pub fn stage_words(stage: Stage) -> &'static str {

@@ -113,7 +113,9 @@ pub(crate) fn format_name(f: ImageFormat) -> String {
 /// What a file turned out to be, from its header only.
 pub(crate) enum Probe {
     NotImage,
-    Gif,
+    /// Animated (or possibly animated) image: left alone, since shrinking would
+    /// keep only the first frame. The text says which kind, for the log.
+    Animated(&'static str),
     Unreadable(String),
     Image { format: ImageFormat, width: u32, height: u32 },
 }
@@ -147,10 +149,52 @@ pub(crate) fn probe(dir: &dyn Dir, rel: &str) -> Probe {
         r => r,
     };
     match result {
-        Ok((ImageFormat::Gif, _, _)) => Probe::Gif,
+        Ok((ImageFormat::Gif, _, _)) => Probe::Animated("gif (may be animated)"),
+        Ok((ImageFormat::Png, ..)) if is_animated_png(&head) => Probe::Animated("animated png"),
+        Ok((ImageFormat::WebP, ..)) if is_animated_webp(&head) => Probe::Animated("animated webp"),
         Ok((format, width, height)) => Probe::Image { format, width, height },
         Err(e) => Probe::Unreadable(e),
     }
+}
+
+/// APNG: an `acTL` chunk appears before the first `IDAT`.
+pub(crate) fn is_animated_png(data: &[u8]) -> bool {
+    let mut i = 8; // after the PNG signature
+    while i + 8 <= data.len() {
+        let len = u32::from_be_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]) as usize;
+        match &data[i + 4..i + 8] {
+            b"acTL" => return true,
+            b"IDAT" | b"IEND" => return false,
+            _ => {}
+        }
+        i = match i.checked_add(12 + len) {
+            Some(n) => n,
+            None => return false,
+        };
+    }
+    false
+}
+
+/// Animated WebP: extended header (`VP8X`) with the animation flag, or an `ANIM` chunk.
+pub(crate) fn is_animated_webp(data: &[u8]) -> bool {
+    if data.len() < 21 || &data[0..4] != b"RIFF" || &data[8..12] != b"WEBP" {
+        return false;
+    }
+    if &data[12..16] == b"VP8X" && data[20] & 0x02 != 0 {
+        return true;
+    }
+    let mut i = 12;
+    while i + 8 <= data.len() {
+        if &data[i..i + 4] == b"ANIM" {
+            return true;
+        }
+        let len = u32::from_le_bytes([data[i + 4], data[i + 5], data[i + 6], data[i + 7]]) as usize;
+        i = match i.checked_add(8 + len + (len & 1)) {
+            Some(n) => n,
+            None => return false,
+        };
+    }
+    false
 }
 
 /// Read every image header in `dir` (recursively). Fast: pixels are not decoded.
@@ -163,9 +207,9 @@ pub fn scan(dir: &dyn Dir) -> Result<ScanReport> {
             let rel_path = PathBuf::from(&f.rel);
             match probe(dir, &f.rel) {
                 Probe::NotImage => None,
-                Probe::Gif => Some(Err(SkippedFile {
+                Probe::Animated(kind) => Some(Err(SkippedFile {
                     rel_path,
-                    reason: SkipReason::UnsupportedFormat("gif (may be animated)".into()),
+                    reason: SkipReason::UnsupportedFormat(kind.into()),
                 })),
                 Probe::Unreadable(e) => Some(Err(SkippedFile { rel_path, reason: SkipReason::Unreadable(e) })),
                 Probe::Image { format, width, height } => Some(Ok(ImageInfo {
@@ -190,4 +234,42 @@ pub fn scan(dir: &dyn Dir) -> Result<ScanReport> {
     images.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
     skipped.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
     Ok(ScanReport { root: dir.location(), images, skipped })
+}
+
+#[cfg(test)]
+mod animation_tests {
+    use super::*;
+
+    fn chunk(kind: &[u8], data: &[u8]) -> Vec<u8> {
+        let mut v = (data.len() as u32).to_be_bytes().to_vec();
+        v.extend_from_slice(kind);
+        v.extend_from_slice(data);
+        v.extend_from_slice(&[0; 4]);
+        v
+    }
+
+    #[test]
+    fn spots_apng_but_not_plain_png() {
+        let sig = b"\x89PNG\r\n\x1a\n".to_vec();
+        let ihdr = chunk(b"IHDR", &[0; 13]);
+        let mut plain = sig.clone();
+        plain.extend(&ihdr);
+        plain.extend(chunk(b"IDAT", &[0; 4]));
+        let mut apng = sig;
+        apng.extend(&ihdr);
+        apng.extend(chunk(b"acTL", &[0; 8]));
+        apng.extend(chunk(b"IDAT", &[0; 4]));
+        assert!(!is_animated_png(&plain));
+        assert!(is_animated_png(&apng));
+    }
+
+    #[test]
+    fn spots_animated_webp_but_not_still_webp() {
+        let mut still = b"RIFF\0\0\0\0WEBPVP8 ".to_vec();
+        still.extend_from_slice(&[4, 0, 0, 0, 1, 2, 3, 4]);
+        let mut anim = b"RIFF\0\0\0\0WEBPVP8X".to_vec();
+        anim.extend_from_slice(&[10, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(!is_animated_webp(&still));
+        assert!(is_animated_webp(&anim));
+    }
 }

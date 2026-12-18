@@ -8,21 +8,30 @@
 // No console window behind the app on Windows.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod theme;
+
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver};
 
 use eframe::egui;
 use femo_core::{
-    default_history_dir, default_save_to, interrupted_runs, optimize, scan, stage_words, suggest_targets, Dir,
+    default_history_dir, default_save_to, interrupted_runs, optimize, progress_unit, scan, stage_words, suggest_targets, Dir,
     LocalDir, OptimizeOptions, RunRecord, RunReport, ScanReport, Target,
 };
+
+/// Title-bar / taskbar icon. (The icon on FEMO.exe itself is embedded by build.rs.)
+fn window_icon() -> std::sync::Arc<egui::IconData> {
+    let png = include_bytes!("../assets/icon/femo-256.png");
+    std::sync::Arc::new(eframe::icon_data::from_png_bytes(png).unwrap_or_default())
+}
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("FEMO: Frontend Media Optimizer")
-            .with_inner_size([620.0, 760.0])
-            .with_min_inner_size([480.0, 520.0]),
+            .with_inner_size([700.0, 820.0])
+            .with_min_inner_size([480.0, 520.0])
+            .with_icon(window_icon()),
         ..Default::default()
     };
     eframe::run_native("FEMO", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
@@ -50,8 +59,48 @@ enum Busy {
     Running,
 }
 
+/// What FEMO remembers between launches. Saved as FEMO-settings.json next to
+/// FEMO.exe (or in AppData if that folder isn't writable), beside the logs folder.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Settings {
+    #[serde(default)]
+    media: Option<PathBuf>,
+    #[serde(default)]
+    backup: Option<PathBuf>,
+    #[serde(default)]
+    help_seen: bool,
+}
+
+impl Settings {
+    fn path(history: &Option<PathBuf>) -> Option<PathBuf> {
+        Some(history.as_ref()?.parent()?.join("FEMO-settings.json"))
+    }
+    fn load(history: &Option<PathBuf>) -> Self {
+        Self::path(history)
+            .and_then(|p| std::fs::read(p).ok())
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+    fn save(&self, history: &Option<PathBuf>) {
+        if let (Some(p), Ok(json)) = (Self::path(history), serde_json::to_vec_pretty(self)) {
+            let _ = std::fs::write(p, json);
+        }
+    }
+}
+
+const HOW_IT_WORKS: [&str; 4] = [
+    "Pick your frontend's media folder: box art, screenshots, logos and so on.",
+    "FEMO finds images bigger than your screen needs and suggests a size.",
+    "Your originals are copied to a backup first. Nothing changes until the backup is complete.",
+    "Oversized images are shrunk in place, with the same names and formats, so your frontend keeps working. Images already small enough aren't touched.",
+];
+const UNDO_HINT: &str = "To undo: delete the shrunk folder and move the backup into its place. No renaming needed.";
+
 struct App {
     history: Option<PathBuf>,
+    settings: Settings,
+    /// "How it works": opens by itself on the very first launch, then only from "?".
+    show_help: bool,
     interrupted: Vec<RunRecord>,
 
     media: Option<PathBuf>,
@@ -87,14 +136,19 @@ struct App {
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        theme::install(&cc.egui_ctx);
         let history = default_history_dir();
         let interrupted = history
             .as_ref()
             .and_then(|h| LocalDir::open_or_create(h).ok())
             .and_then(|h| interrupted_runs(&h).ok())
             .unwrap_or_default();
-        Self {
+        let settings = Settings::load(&history);
+        let show_help = !settings.help_seen;
+        let mut app = Self {
             history,
+            settings,
+            show_help,
             interrupted,
             media: None,
             scan: None,
@@ -117,8 +171,13 @@ impl App {
             pending_preview: false,
             demo_run: false,
             pending_run: false,
+        };
+        // Bring back the folders from last time, if they still exist.
+        if let Some(m) = app.settings.media.clone().filter(|m| m.is_dir()) {
+            app.open_media(m, &cc.egui_ctx);
         }
-        .with_demo(&cc.egui_ctx)
+        app.backup_dir = app.settings.backup.clone().filter(|b| b.is_dir());
+        app.with_demo(&cc.egui_ctx)
     }
 
     #[cfg(not(debug_assertions))]
@@ -129,6 +188,9 @@ impl App {
     #[cfg(debug_assertions)]
     fn with_demo(mut self, ctx: &egui::Context) -> Self {
         let var = |k: &str| std::env::var(k).ok();
+        if var("FEMO_DEMO_MEDIA").is_some() {
+            self.show_help = var("FEMO_DEMO_HELP").is_some();
+        }
         if let Some(m) = var("FEMO_DEMO_MEDIA") {
             self.media = Some(PathBuf::from(&m));
             self.busy = Busy::Scanning;
@@ -172,9 +234,20 @@ impl App {
     }
 
     fn pick_media(&mut self, ctx: &egui::Context) {
-        let Some(dir) = rfd::FileDialog::new().set_title("Choose your media folder").pick_folder() else {
+        let mut dlg = rfd::FileDialog::new().set_title("Choose your media folder");
+        if let Some(parent) = self.media.as_ref().and_then(|m| m.parent()) {
+            dlg = dlg.set_directory(parent);
+        }
+        let Some(dir) = dlg.pick_folder() else {
             return;
         };
+        self.settings.media = Some(dir.clone());
+        self.settings.save(&self.history);
+        self.open_media(dir, ctx);
+    }
+
+    /// Show a media folder and read its image sizes in the background.
+    fn open_media(&mut self, dir: PathBuf, ctx: &egui::Context) {
         self.media = Some(dir.clone());
         self.scan = None;
         self.invalidate();
@@ -195,6 +268,8 @@ impl App {
             dlg = dlg.set_directory(d);
         }
         if let Some(dir) = dlg.pick_folder() {
+            self.settings.backup = Some(dir.clone());
+            self.settings.save(&self.history);
             self.backup_dir = Some(dir);
             self.skip_backup = false;
             self.invalidate();
@@ -325,11 +400,6 @@ fn n(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
-fn step_header(ui: &mut egui::Ui, n: u32, title: &str, enabled: bool) {
-    ui.add_space(10.0);
-    let text = egui::RichText::new(format!("{n}. {title}")).heading();
-    ui.add_enabled(enabled, egui::Label::new(text));
-}
 
 fn open_in_file_manager(path: &std::path::Path) {
     #[cfg(windows)]
@@ -351,25 +421,36 @@ impl eframe::App for App {
             self.start(ctx, true);
         }
         let idle = self.busy == Busy::No;
+        use theme::StepState::{Active, Done, Locked};
+        let scanned = self.scan.as_ref().is_some_and(|s| !s.images.is_empty());
+        let sized = scanned && self.target_size().is_some();
+        let backup_chosen = sized && (self.skip_backup || self.backup_dir.is_some());
+        let finished = matches!(self.result, Some(Ok(_)));
+        let s1 = if scanned || finished { Done } else { Active };
+        let s2 = if finished || sized { Done } else if scanned { Active } else { Locked };
+        let s3 = if finished || backup_chosen { Done } else if sized { Active } else { Locked };
+        let s4 = if finished { Done } else if backup_chosen { Active } else { Locked };
 
         egui::CentralPanel::default().show(root, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
-                ui.heading("FEMO");
-                ui.label("Shrink frontend artwork so it fits your handheld's screen.");
+                if theme::header(ui) {
+                    self.show_help = true;
+                }
 
                 // Runs cut off last time (battery died, app closed).
                 if !self.interrupted.is_empty() {
                     ui.add_space(6.0);
                     egui::Frame::group(ui.style()).show(ui, |ui| {
-                        ui.colored_label(egui::Color32::from_rgb(220, 140, 0), "A previous run didn't finish");
+                        ui.colored_label(theme::warn(ui), "A previous run didn't finish");
                         for r in &self.interrupted {
                             ui.label(format!(
-                                "{} ({}): stopped while {} ({} of {} files).",
+                                "{} ({}): stopped while {} ({} of {} {}).",
                                 r.media_name,
                                 r.started,
                                 stage_words(r.stage),
                                 r.done,
-                                r.total
+                                r.total,
+                                progress_unit(r.stage)
                             ));
                             if let Some(b) = &r.backup {
                                 ui.label(format!("Your full backup is in: {b}"));
@@ -389,9 +470,9 @@ impl eframe::App for App {
                 }
 
                 // 1. Folder
-                step_header(ui, 1, "Choose your media folder", true);
+                theme::step_card(ui, 1, "Choose your media folder", s1, |ui| {
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(idle, egui::Button::new("Choose folder…")).clicked() {
+                    if ui.add_enabled(idle, egui::Button::new(if self.media.is_some() { "Change folder…" } else { "Choose folder…" })).clicked() {
                         self.pick_media(ctx);
                     }
                     if let Some(m) = &self.media {
@@ -408,13 +489,14 @@ impl eframe::App for App {
                     let total: u64 = s.images.iter().map(|i| i.bytes).sum();
                     ui.label(format!("Found {} ({}).", n(s.images.len(), "image", "images"), mb(total)));
                     if s.images.is_empty() {
-                        ui.colored_label(egui::Color32::from_rgb(220, 140, 0), "No images found in this folder. Is it the right one?");
+                        ui.colored_label(theme::warn(ui), "No images found in this folder. Is it the right one?");
                     }
                 }
+                });
 
                 // 2. Size
                 let have_scan = self.scan.as_ref().is_some_and(|s| !s.images.is_empty());
-                step_header(ui, 2, "Choose a size", have_scan);
+                theme::step_card(ui, 2, "Choose a size", s2, |ui| {
                 if have_scan {
                     ui.label("Type your handheld's screen resolution:");
                     ui.horizontal(|ui| {
@@ -479,14 +561,15 @@ impl eframe::App for App {
                     ui.weak("Sizes after shrinking are estimates; the real result is shown when it's done.");
                     ui.weak("Smaller saves more space; art may look soft if shown full-screen.");
                 }
+                });
 
                 // 3. Backup
                 let have_size = have_scan && self.target_size().is_some();
-                step_header(ui, 3, "Back up your originals", have_size);
+                theme::step_card(ui, 3, "Back up your originals", s3, |ui| {
                 if have_size {
                     ui.label("FEMO copies the whole folder here first, before changing anything.");
                     ui.horizontal(|ui| {
-                        if ui.add_enabled(idle, egui::Button::new("Choose where to save backup…")).clicked() {
+                        if ui.add_enabled(idle, egui::Button::new(if self.backup_dir.is_some() { "Change backup location…" } else { "Choose backup location…" })).clicked() {
                             self.pick_backup();
                         }
                         if let (Some(b), false) = (&self.backup_dir, self.skip_backup) {
@@ -495,7 +578,7 @@ impl eframe::App for App {
                     });
                     ui.weak("Tip: saving next to your media folder makes undo instant.");
                     if self.skip_backup {
-                        ui.colored_label(egui::Color32::from_rgb(220, 60, 60), "Backup skipped: originals can't be restored.");
+                        ui.colored_label(theme::danger(ui), "Backup skipped: originals can't be restored.");
                         if ui.small_button("Make a backup after all").clicked() {
                             self.skip_backup = false;
                             self.invalidate();
@@ -504,13 +587,14 @@ impl eframe::App for App {
                         self.show_skip_popup = true;
                     }
                 }
+                });
 
                 // 4. Preview and run
                 let have_backup_choice = have_size && (self.skip_backup || self.backup_dir.is_some());
-                step_header(ui, 4, "Preview and shrink", have_backup_choice);
+                theme::step_card(ui, 4, "Preview and shrink", s4, |ui| {
                 if have_backup_choice {
                     if self.preview.is_none() && idle {
-                        if ui.button("Preview").clicked() {
+                        if ui.add(theme::primary_button(ui, "Preview")).clicked() {
                             self.start(ctx, false);
                         }
                     }
@@ -540,13 +624,12 @@ impl eframe::App for App {
                                 b.folder.display()
                             )),
                             None => ui.colored_label(
-                                egui::Color32::from_rgb(220, 60, 60),
+                                theme::danger(ui),
                                 "Your folder will be shrunk WITHOUT a backup. Originals can't be restored.",
                             ),
                         };
                         if idle {
-                            let big = egui::Button::new(egui::RichText::new("Shrink images").heading());
-                            if ui.add(big).clicked() {
+                            if ui.add(theme::primary_button(ui, "Shrink images")).clicked() {
                                 self.confirm_run = true;
                             }
                         }
@@ -556,10 +639,11 @@ impl eframe::App for App {
                         let backing_up = !self.skip_backup && self.phase == 0;
                         let what = if backing_up { "Backing up" } else { "Shrinking" };
                         let frac = if total > 0 { done as f32 / total as f32 } else { 0.0 };
-                        ui.add(egui::ProgressBar::new(frac).text(format!("{what}: {done} of {total} files")));
+                        ui.add(egui::ProgressBar::new(frac).text(format!("{what}: {done} of {total} {}", if backing_up { "files" } else { "images" })));
                         ui.weak("Keep the device plugged in. If it's interrupted, your backup stays safe.");
                     }
                 }
+                });
 
                 // Result
                 if let Some(r) = &self.result {
@@ -567,7 +651,7 @@ impl eframe::App for App {
                     ui.separator();
                     match r {
                         Ok(r) => {
-                            ui.heading("Done");
+                            ui.label(egui::RichText::new("Done").heading().color(theme::ok(ui)));
                             ui.label(format!(
                                 "Shrunk {}. Folder: {} to {} (actual).",
                                 n(r.shrunk, "image", "images"),
@@ -590,7 +674,7 @@ impl eframe::App for App {
                             }
                             if !r.failed.is_empty() {
                                 ui.colored_label(
-                                    egui::Color32::from_rgb(220, 60, 60),
+                                    theme::danger(ui),
                                     format!("{} couldn't be written. See the log.", n(r.failed.len(), "image", "images")),
                                 );
                             }
@@ -617,7 +701,7 @@ impl eframe::App for App {
                             });
                         }
                         Err(e) => {
-                            ui.colored_label(egui::Color32::from_rgb(220, 60, 60), format!("The run failed: {e}"));
+                            ui.colored_label(theme::danger(ui), format!("The run failed: {e}"));
                             if let Some(h) = &self.history {
                                 if ui.button("Open logs").clicked() {
                                     open_in_file_manager(h);
@@ -629,10 +713,35 @@ impl eframe::App for App {
 
                 if let Some(e) = &self.error {
                     ui.add_space(8.0);
-                    ui.colored_label(egui::Color32::from_rgb(220, 60, 60), e);
+                    ui.colored_label(theme::danger(ui), e);
                 }
             });
         });
+
+        // "How it works" (first launch, and the "?" button).
+        if self.show_help {
+            egui::Modal::new(egui::Id::unique("how_it_works")).show(ctx, |ui| {
+                ui.set_max_width(440.0);
+                ui.heading("How it works");
+                ui.add_space(6.0);
+                for (i, line) in HOW_IT_WORKS.iter().enumerate() {
+                    ui.horizontal_top(|ui| {
+                        ui.label(egui::RichText::new(format!("{}", i + 1)).strong().color(theme::accent(ui)));
+                        ui.add(egui::Label::new(*line).wrap());
+                    });
+                    ui.add_space(4.0);
+                }
+                ui.weak(UNDO_HINT);
+                ui.add_space(8.0);
+                if ui.add(theme::primary_button(ui, "Got it")).clicked() {
+                    self.show_help = false;
+                    if !self.settings.help_seen {
+                        self.settings.help_seen = true;
+                        self.settings.save(&self.history);
+                    }
+                }
+            });
+        }
 
         // "Skip backup?" warning. "Go back" is the safe, highlighted choice.
         if self.show_skip_popup {
@@ -643,7 +752,7 @@ impl eframe::App for App {
                 ui.label("Only skip if you already have a copy or don't have enough space.");
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    let go_back = egui::Button::new(egui::RichText::new("Go back").strong()).fill(ui.visuals().selection.bg_fill);
+                    let go_back = theme::primary_button(ui, "Go back");
                     if ui.add(go_back).clicked() {
                         self.show_skip_popup = false;
                     }
@@ -671,7 +780,7 @@ impl eframe::App for App {
                     if ui.button("Cancel").clicked() {
                         self.confirm_run = false;
                     }
-                    if ui.add(egui::Button::new(egui::RichText::new("Shrink").strong())).clicked() {
+                    if ui.add(theme::primary_button(ui, "Shrink")).clicked() {
                         self.confirm_run = false;
                         self.start(ctx, true);
                     }

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Page color before Compose draws. Dark by default: Android 8-9 have no
+         system dark mode, and FEMO uses its dark theme there. -->
+    <color name="femo_page">#15171D</color>
+    <color name="ic_launcher_background">#2563EB</color>
+</resources>

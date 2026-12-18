@@ -240,7 +240,7 @@ fn plan_entry(media: &dyn Dir, rel: &str, bytes: u64, target: Target) -> Entry {
     let rel_path = PathBuf::from(rel);
     let keep = Entry { rel_path: rel_path.clone(), bytes, action: Action::Keep, estimated_bytes: bytes };
     match probe(media, rel) {
-        Probe::NotImage | Probe::Gif => keep,
+        Probe::NotImage | Probe::Animated(_) => keep,
         Probe::Unreadable(_) => Entry { action: Action::Unreadable, ..keep },
         Probe::Image { width: w, height: h, .. } if !target.fits(w, h) => {
             let info = ImageInfo { rel_path: rel_path.clone(), width: w, height: h, bytes, format: String::new() };
@@ -506,7 +506,10 @@ fn shrink_in_place(
     opts: &OptimizeOptions,
     progress: Option<&(dyn Fn(usize, usize) + Sync)>,
 ) -> Vec<(PathBuf, Outcome)> {
-    let total = plan.entries.len();
+    // Progress counts only the images being shrunk; files that stay as they are
+    // aren't touched at all, so counting them would make the run look like it
+    // processes every file.
+    let total = plan.entries.iter().filter(|e| matches!(e.action, Action::Shrink { .. })).count();
     let done = AtomicUsize::new(0);
     pool(opts).install(|| {
         plan.entries
@@ -516,12 +519,15 @@ fn shrink_in_place(
                 let o = match e.action {
                     Action::Keep => Outcome::Kept(e.bytes),
                     Action::Unreadable => Outcome::Unreadable(e.bytes),
-                    Action::Shrink { .. } => shrink_one(media, &rel, plan.target, opts.jpeg_quality)
-                        .unwrap_or_else(|err| Outcome::Failed(err.to_string(), e.bytes)),
+                    Action::Shrink { .. } => {
+                        let o = shrink_one(media, &rel, plan.target, opts.jpeg_quality)
+                            .unwrap_or_else(|err| Outcome::Failed(err.to_string(), e.bytes));
+                        if let Some(cb) = progress {
+                            cb(done.fetch_add(1, Ordering::Relaxed) + 1, total);
+                        }
+                        o
+                    }
                 };
-                if let Some(cb) = progress {
-                    cb(done.fetch_add(1, Ordering::Relaxed) + 1, total);
-                }
                 (e.rel_path.clone(), o)
             })
             .collect()

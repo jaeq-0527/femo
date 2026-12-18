@@ -189,7 +189,7 @@ pub fn problem_log(r: &RunRecord) -> String {
     let _ = writeln!(s);
     let name = &r.media_name;
     let backup_ok = matches!(r.stage, Stage::BackupComplete | Stage::Shrinking);
-    let progress = if r.total > 0 { format!(" ({} of {} files)", r.done, r.total) } else { String::new() };
+    let progress = if r.total > 0 { format!(" ({} of {} {})", r.done, r.total, crate::history::progress_unit(r.stage)) } else { String::new() };
     let _ = match r.stage {
         Stage::Started => writeln!(s, "Stopped before anything was copied or changed. Your {name} folder is untouched."),
         Stage::BackingUp => writeln!(s,
